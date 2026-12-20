@@ -7,7 +7,6 @@ research the industry-standard approach to this problem use it to guide yours"
 
 作業内容は厳しくレビューを受けること。
 - 自己レビュー
-- codex レビュー
 
 コードの重複や簡潔性、無駄なファイルを作っていないかどうか、使いやすさ、
 セキュリティリスク、コストなどのあらゆる点について厳しく指摘するよう指示してください

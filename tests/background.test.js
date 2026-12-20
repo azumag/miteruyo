@@ -1322,6 +1322,58 @@ describe('Background Script', () => {
       expect(result).toBe(true);
     });
 
+    it('should return false when channel is paused (onLiveOpen false)', async () => {
+      const result = await shouldOpenChannel({
+        name: 'test',
+        onLive: true,
+        onLiveOpen: false,
+        game_name: 'Test Game',
+      });
+      expect(result).toBe(false);
+    });
+
+    it('should return true when forAutoClose is true even if channel is paused (onLiveOpen false)', async () => {
+      chromeMock.storage.local.get.mockImplementation((keys) => {
+        if (typeof keys === 'string' && keys === 'isSkipBrandedContent') {
+          return Promise.resolve({ isSkipBrandedContent: false });
+        }
+        return Promise.resolve({
+          allowedOnlyCategoryList: [],
+          blockedCategoryList: [],
+          blockedCategoryNames: '',
+        });
+      });
+
+      const result = await shouldOpenChannel({
+        name: 'test',
+        onLive: true,
+        onLiveOpen: false,
+        game_name: 'Test Game',
+      }, { forAutoClose: true });
+      expect(result).toBe(true);
+    });
+
+    it('should return false when forAutoClose is true for a paused channel that fails category filter', async () => {
+      chromeMock.storage.local.get.mockImplementation((keys) => {
+        if (typeof keys === 'string' && keys === 'isSkipBrandedContent') {
+          return Promise.resolve({ isSkipBrandedContent: false });
+        }
+        return Promise.resolve({
+          allowedOnlyCategoryList: [],
+          blockedCategoryList: ['Blocked Game'],
+          blockedCategoryNames: '',
+        });
+      });
+
+      const result = await shouldOpenChannel({
+        name: 'test',
+        onLive: true,
+        onLiveOpen: false,
+        game_name: 'Blocked Game',
+      }, { forAutoClose: true });
+      expect(result).toBe(false);
+    });
+
     it('should allow branded content when channel brandedContentSetting is open', async () => {
       chromeMock.storage.local.get.mockResolvedValue({
         allowedOnlyCategoryList: [],
@@ -3219,9 +3271,24 @@ describe('Background Script', () => {
       expect(chromeMock.tabs.remove).toHaveBeenCalledWith(1);
     });
 
-    it('should NOT close tabs when isAutoOpenOnce is enabled and hasBeenOpened is true', async () => {
-      // This is the CRITICAL bug scenario: closeUnwantedTabs must NOT close tabs
-      // just because hasBeenOpened is true (auto-open-once prevents RE-OPENING, not KEEPING)
+    it.each([
+      {
+        label: 'isAutoOpenOnce is enabled and hasBeenOpened is true',
+        channel: { name: 'testchannel', onLive: true, onLiveOpen: true, hasBeenOpened: true },
+        isAutoOpenOnce: true,
+      },
+      {
+        label: 'channel is paused (onLiveOpen false)',
+        channel: { name: 'testchannel', onLive: true, onLiveOpen: false },
+        isAutoOpenOnce: false,
+      },
+      {
+        label: 'channel is snoozed',
+        channel: { name: 'testchannel', onLive: true, onLiveOpen: true, snoozed: true },
+        isAutoOpenOnce: false,
+      },
+    ])('should NOT close tabs when $label and stream meets filters', async ({ channel, isAutoOpenOnce }) => {
+      // Auto-open-only suppression prevents OPENING/RE-OPENING, not keeping an already-open tab
       const mockStreamData = {
         data: [{
           game_name: 'Valorant',
@@ -3250,7 +3317,7 @@ describe('Background Script', () => {
         if (typeof keys === 'string') {
           if (keys === 'isEnabledAutoClose') return Promise.resolve({ isEnabledAutoClose: true });
           if (keys === 'isSkipBrandedContent') return Promise.resolve({ isSkipBrandedContent: false });
-          if (keys === 'isAutoOpenOnce') return Promise.resolve({ isAutoOpenOnce: true });
+          if (keys === 'isAutoOpenOnce') return Promise.resolve({ isAutoOpenOnce });
           if (keys === 'lastOpenWindowId') return Promise.resolve({ lastOpenWindowId: 100 });
           return Promise.resolve({});
         }
@@ -3260,7 +3327,7 @@ describe('Background Script', () => {
               isEnabled: true,
               isEnabledNotifications: false,
               isOpenMultiTwitch: false,
-              channels: [{ name: 'testchannel', onLive: true, onLiveOpen: true, hasBeenOpened: true }],
+              channels: [channel],
               oauth_token: 'test_token',
             });
           }
@@ -3284,8 +3351,76 @@ describe('Background Script', () => {
 
       await checkStreams();
 
-      // Tab should NOT be closed - hasBeenOpened only prevents re-opening, not keeping
+      // Verify closeUnwantedTabs actually ran (avoid false positives from early returns)
+      expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+      expect(chromeMock.storage.local.get).toHaveBeenCalledWith('isEnabledAutoClose');
+      expect(chromeMock.tabs.query).toHaveBeenCalledWith({ windowId: 100 });
       expect(chromeMock.tabs.remove).not.toHaveBeenCalled();
+    });
+
+    it('should still close tabs for a paused channel when stream fails filters', async () => {
+      const mockStreamData = {
+        data: [{
+          game_name: 'Blocked Game',
+          game_id: '999999',
+          title: 'Stream Title',
+          viewer_count: 100,
+          tags: [],
+          user_id: '12345',
+        }],
+      };
+      const mockChannelData = {
+        data: [{ is_branded_content: false }],
+      };
+
+      globalThis.fetch = vi.fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          json: () => Promise.resolve(mockStreamData),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: () => Promise.resolve(mockChannelData),
+        });
+
+      chromeMock.storage.local.get.mockImplementation((keys) => {
+        if (typeof keys === 'string') {
+          if (keys === 'isEnabledAutoClose') return Promise.resolve({ isEnabledAutoClose: true });
+          if (keys === 'isSkipBrandedContent') return Promise.resolve({ isSkipBrandedContent: false });
+          if (keys === 'lastOpenWindowId') return Promise.resolve({ lastOpenWindowId: 100 });
+          return Promise.resolve({});
+        }
+        if (Array.isArray(keys)) {
+          if (keys.includes('isEnabled')) {
+            return Promise.resolve({
+              isEnabled: true,
+              isEnabledNotifications: false,
+              isOpenMultiTwitch: false,
+              channels: [{ name: 'testchannel', onLive: true, onLiveOpen: false }],
+              oauth_token: 'test_token',
+            });
+          }
+          if (keys.includes('allowedOnlyCategoryList')) {
+            return Promise.resolve({
+              allowedOnlyCategoryList: [],
+              blockedCategoryList: ['Blocked Game'],
+              blockedCategoryNames: '',
+            });
+          }
+          if (keys.includes('isOpenNewWindow')) {
+            return Promise.resolve({ isOpenNewWindow: false, isEnabledMaxTabs: false });
+          }
+        }
+        return Promise.resolve({});
+      });
+
+      chromeMock.tabs.query.mockResolvedValue([
+        { id: 1, url: 'https://www.twitch.tv/testchannel', windowId: 100 },
+      ]);
+
+      await checkStreams();
+
+      expect(chromeMock.tabs.remove).toHaveBeenCalledWith(1);
     });
 
     it('should still close offline channel tabs', async () => {
