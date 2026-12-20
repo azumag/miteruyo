@@ -606,9 +606,11 @@ export async function channelQueuedStreamsInMultiTwitch() {
 }
 
 // チャンネルを開くべきかどうかをチェック
-// forAutoClose: trueの場合、isAutoOpenOnceチェックをスキップ（タブを閉じる判定では不要）
+// forAutoClose: trueの場合、自動オープン専用の条件（一時停止・スヌーズ・isAutoOpenOnce）は
+// タブを閉じる判定では適用しない
 export async function shouldOpenChannel(channel, { forAutoClose = false } = {}) {
-  if (!channel.onLive || !channel.onLiveOpen) return false;
+  if (!channel.onLive) return false;
+  if (!forAutoClose && !channel.onLiveOpen) return false;
 
   // スヌーズ中のチャンネルをスキップ（タブを閉じる判定では適用しない）
   if (!forAutoClose && channel.snoozed) {

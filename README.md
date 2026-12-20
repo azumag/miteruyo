@@ -28,8 +28,8 @@ Each channel row keeps status and actions compact for the Chrome popup:
 
 - Long channel names are truncated with an ellipsis so status and action buttons stay visible in the narrow popup.
 - `LIVE` / `OFFLINE` / `NOT FOUND`: stream status. `LIVE` can be clicked to open the channel in the managed Miteruyo window.
-- Pause/play icon: toggles whether that channel should auto-open when it goes live.
-- Moon icon: snoozes a live channel until its next stream.
+- Pause/play icon: toggles whether that channel should auto-open when it goes live. Pausing only suppresses auto-open; it does not close a tab you opened manually.
+- Moon icon: snoozes a live channel until its next stream. Snoozing only suppresses auto-open; it does not close a tab you opened manually.
 - Star icon: marks the channel as priority when max-tab limits are enabled.
 - Gear icon: opens per-channel settings.
 - Trash icon: removes the channel after confirmation.
