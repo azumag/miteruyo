@@ -1353,6 +1353,27 @@ describe('Background Script', () => {
       expect(result).toBe(true);
     });
 
+    it('should return false when forAutoClose is true for a paused channel that fails category filter', async () => {
+      chromeMock.storage.local.get.mockImplementation((keys) => {
+        if (typeof keys === 'string' && keys === 'isSkipBrandedContent') {
+          return Promise.resolve({ isSkipBrandedContent: false });
+        }
+        return Promise.resolve({
+          allowedOnlyCategoryList: [],
+          blockedCategoryList: ['Blocked Game'],
+          blockedCategoryNames: '',
+        });
+      });
+
+      const result = await shouldOpenChannel({
+        name: 'test',
+        onLive: true,
+        onLiveOpen: false,
+        game_name: 'Blocked Game',
+      }, { forAutoClose: true });
+      expect(result).toBe(false);
+    });
+
     it('should allow branded content when channel brandedContentSetting is open', async () => {
       chromeMock.storage.local.get.mockResolvedValue({
         allowedOnlyCategoryList: [],
@@ -3250,9 +3271,24 @@ describe('Background Script', () => {
       expect(chromeMock.tabs.remove).toHaveBeenCalledWith(1);
     });
 
-    it('should NOT close tabs when isAutoOpenOnce is enabled and hasBeenOpened is true', async () => {
-      // This is the CRITICAL bug scenario: closeUnwantedTabs must NOT close tabs
-      // just because hasBeenOpened is true (auto-open-once prevents RE-OPENING, not KEEPING)
+    it.each([
+      {
+        label: 'isAutoOpenOnce is enabled and hasBeenOpened is true',
+        channel: { name: 'testchannel', onLive: true, onLiveOpen: true, hasBeenOpened: true },
+        isAutoOpenOnce: true,
+      },
+      {
+        label: 'channel is paused (onLiveOpen false)',
+        channel: { name: 'testchannel', onLive: true, onLiveOpen: false },
+        isAutoOpenOnce: false,
+      },
+      {
+        label: 'channel is snoozed',
+        channel: { name: 'testchannel', onLive: true, onLiveOpen: true, snoozed: true },
+        isAutoOpenOnce: false,
+      },
+    ])('should NOT close tabs when $label and stream meets filters', async ({ channel, isAutoOpenOnce }) => {
+      // Auto-open-only suppression prevents OPENING/RE-OPENING, not keeping an already-open tab
       const mockStreamData = {
         data: [{
           game_name: 'Valorant',
@@ -3281,7 +3317,7 @@ describe('Background Script', () => {
         if (typeof keys === 'string') {
           if (keys === 'isEnabledAutoClose') return Promise.resolve({ isEnabledAutoClose: true });
           if (keys === 'isSkipBrandedContent') return Promise.resolve({ isSkipBrandedContent: false });
-          if (keys === 'isAutoOpenOnce') return Promise.resolve({ isAutoOpenOnce: true });
+          if (keys === 'isAutoOpenOnce') return Promise.resolve({ isAutoOpenOnce });
           if (keys === 'lastOpenWindowId') return Promise.resolve({ lastOpenWindowId: 100 });
           return Promise.resolve({});
         }
@@ -3291,7 +3327,7 @@ describe('Background Script', () => {
               isEnabled: true,
               isEnabledNotifications: false,
               isOpenMultiTwitch: false,
-              channels: [{ name: 'testchannel', onLive: true, onLiveOpen: true, hasBeenOpened: true }],
+              channels: [channel],
               oauth_token: 'test_token',
             });
           }
@@ -3315,16 +3351,18 @@ describe('Background Script', () => {
 
       await checkStreams();
 
-      // Tab should NOT be closed - hasBeenOpened only prevents re-opening, not keeping
+      // Verify closeUnwantedTabs actually ran (avoid false positives from early returns)
+      expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+      expect(chromeMock.storage.local.get).toHaveBeenCalledWith('isEnabledAutoClose');
+      expect(chromeMock.tabs.query).toHaveBeenCalledWith({ windowId: 100 });
       expect(chromeMock.tabs.remove).not.toHaveBeenCalled();
     });
 
-    it('should NOT close tabs for a paused channel that is live and meets filters', async () => {
-      // Paused (onLiveOpen false) only suppresses auto-open; a manually opened tab must stay open
+    it('should still close tabs for a paused channel when stream fails filters', async () => {
       const mockStreamData = {
         data: [{
-          game_name: 'Valorant',
-          game_id: '516575',
+          game_name: 'Blocked Game',
+          game_id: '999999',
           title: 'Stream Title',
           viewer_count: 100,
           tags: [],
@@ -3365,7 +3403,7 @@ describe('Background Script', () => {
           if (keys.includes('allowedOnlyCategoryList')) {
             return Promise.resolve({
               allowedOnlyCategoryList: [],
-              blockedCategoryList: [],
+              blockedCategoryList: ['Blocked Game'],
               blockedCategoryNames: '',
             });
           }
@@ -3382,8 +3420,7 @@ describe('Background Script', () => {
 
       await checkStreams();
 
-      // Tab should NOT be closed - paused only suppresses auto-open, not keeping a manual tab
-      expect(chromeMock.tabs.remove).not.toHaveBeenCalled();
+      expect(chromeMock.tabs.remove).toHaveBeenCalledWith(1);
     });
 
     it('should still close offline channel tabs', async () => {
